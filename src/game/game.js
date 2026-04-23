@@ -14,10 +14,7 @@ import {
 } from './projectile.js';
 import { circleVsAabb, circleVsCircle, segmentVsAabbs } from '../engine/collision.js';
 import {
-  BOSS_TEMPLATE_5,
-  BOSS_TEMPLATE_10,
   SANDBOX_TEMPLATE,
-  GRAYBOX_VARIANTS,
   GRAYBOX_VARIANT_ORDER,
 } from './rooms/templates.js';
 import { HUD } from './hud.js';
@@ -25,13 +22,11 @@ import { FragmentDraftUI } from './ui/fragmentDraft.js';
 import { makeRng } from '../engine/rng.js';
 import { animateEnemyHitExplosion2D, animateHitFlash, animateRingFlash } from './ui/animator.js';
 import { VARIANTS } from './metrics.js';
-import { collectLevelMarkers } from './levelMarkers.js';
-import { resolveRuntimeLevelId } from './runtimeLevelRouting.js';
-import { buildRuntimeRoomFromLevel } from './runtimeRoom.js';
 import { ENEMY_STATS } from '../data/enemies.data.js';
 import { getWeaponById, pickRandomWeaponId, rarityColor, WEAPON_CATEGORY } from '../data/weapons.data.js';
 import { SlashFxSystem, getMeleeSlashTuning } from './fx/slashFx.js';
 import { SpawnManager } from '../engine/SpawnManager.js';
+import { ProceduralRoom } from './proceduralRoom.js';
 
 const TOTAL_ROOMS = 10;
 const SANDBOX_TOTAL_ROOMS = 1;
@@ -45,7 +40,7 @@ const FOG_OF_WAR_ENABLED = false;
 
 // Central game controller. Owns the scene objects and per-frame flow.
 export class Game {
-  constructor({ scene, cameraRig, audio, input, assets, hud, menuCtl }) {
+  constructor({ scene, cameraRig, audio, input, assets, hud, menuCtl, wallThicknessScale = 1 }) {
     this.scene = scene;
     this.cameraRig = cameraRig;
     this.audio = audio;
@@ -82,8 +77,6 @@ export class Game {
     this._playerFbx = null;
     this._boss01Fbx = null;
     this._boss02Fbx = null;
-    this._runtimeLevelGlbs = {};
-    this._activeRuntimeLevel = null;
     this._assetOrchestrator = null;
     // Tracks which boss rooms have already had their FBX load triggered,
     // so we don't keep re-firing `ensureBossNN()` every frame.
@@ -116,13 +109,22 @@ export class Game {
     this._attachSlashFxDebugHandle();
     this._ensureHitFlash();
     this._spawnRoomClearedHandled = false;
+    this._sessionSeed = 0;
+    this._lastRoomSeed = 0;
+    this.wallThicknessScale = Math.max(0.1, Number.isFinite(wallThicknessScale) ? wallThicknessScale : 1);
     this.spawnManager = this._createSpawnManager();
+    this._attachSeedDebugHandle();
   }
 
   _createSpawnManager() {
     const manager = new SpawnManager(this.scene, {
       create: (type, position, options) => this._spawnFromSpawnManager(type, position, options),
     });
+    manager.resolveSpawnPosition = (strategy, options, descriptor) => {
+      const type = descriptor?.type || 'drone';
+      const minClearRadius = this._radiusForEnemyType(type) + 0.45;
+      return this.room?.resolveEncounterSpawn?.(strategy, { ...options, minClearRadius }) || null;
+    };
 
     manager.onRoomCleared = () => this._handleRoomClearedFromSpawner();
     manager.onWaveStart = (waveIndex) => this._handleWaveStartFromSpawner(waveIndex);
@@ -144,12 +146,32 @@ export class Game {
 
   _spawnFromSpawnManager(type, position, options = {}) {
     const { x = 0, z = 0 } = position || {};
+    const radius = this._radiusForEnemyType(type);
+    let spawnX = x;
+    let spawnZ = z;
+    if (this.room) {
+      const clearAtRequested = this._isSpawnPointClear(spawnX, spawnZ, radius, {
+        minPlayerDistance: this.runMode === 'run' ? 6 : 0,
+      });
+      if (!clearAtRequested) {
+        const safe = this._findSafeSummonSpawn(type, spawnX, spawnZ, {
+          attempts: 28,
+          minRadius: 0.9,
+          maxRadius: 7.5,
+          minPlayerDistance: this.runMode === 'run' ? 6 : 0,
+        });
+        if (safe) {
+          spawnX = safe.x;
+          spawnZ = safe.z;
+        }
+      }
+    }
     if (type === 'boss') {
       const phase = options.phase === 2 ? 2 : 1;
       const boss = new Boss({
         scene: this.scene,
-        x,
-        z,
+        x: spawnX,
+        z: spawnZ,
         audio: this.audio,
         fbx: phase === 2 ? this._boss02Fbx : this._boss01Fbx,
         phase,
@@ -157,7 +179,7 @@ export class Game {
       this.enemies.push(boss);
       return this._withSpawnManagerAliveFlag(boss);
     }
-    const enemy = this._addEnemyByType(type, x, z);
+    const enemy = this._addEnemyByType(type, spawnX, spawnZ);
     return this._withSpawnManagerAliveFlag(enemy);
   }
 
@@ -254,6 +276,27 @@ export class Game {
     window.__slashFxDebug = this._slashFxDebug;
   }
 
+  _attachSeedDebugHandle() {
+    if (typeof window === 'undefined') return;
+    window.__seedDebug = {
+      get: () => ({
+        runMode: this.runMode,
+        state: this.state,
+        roomIndex: this.roomIndex,
+        roomNumber: this.roomIndex + 1,
+        sessionSeed: this._sessionSeed >>> 0,
+        activeRoomSeed: this._lastRoomSeed >>> 0,
+        roomDebug: this.room?.getDebugInfo?.() || null,
+      }),
+      restartRunWithSeed: (seed) => this.startRun(Number(seed) >>> 0),
+      restartSandboxWithSeed: (seed) => this.startSandbox(Number(seed) >>> 0),
+    };
+  }
+
+  _roomSeedFor(roomNum) {
+    return ((this._sessionSeed ^ ((roomNum * 2654435761) >>> 0)) >>> 0);
+  }
+
   _syncSlashFxDebug() {
     this.slashFx.setDebugConfig(this._slashFxDebug);
   }
@@ -270,9 +313,6 @@ export class Game {
     if ('playerFbx' in patch) this._playerFbx = patch.playerFbx || null;
     if ('boss01Fbx' in patch) this._boss01Fbx = patch.boss01Fbx || null;
     if ('boss02Fbx' in patch) this._boss02Fbx = patch.boss02Fbx || null;
-    if ('runtimeLevelGlbs' in patch) {
-      this._runtimeLevelGlbs = patch.runtimeLevelGlbs || {};
-    }
     const kitbashFbx = 'kitbashFbx' in patch ? patch.kitbashFbx : undefined;
     // Extract a few prop meshes from kitbash
     if (kitbashFbx) {
@@ -322,12 +362,6 @@ export class Game {
     Promise.resolve(p).catch(() => {});
   }
 
-  // Fire-and-forget: make sure the GLB for a given runtime level id is queued.
-  _triggerLevelPreload(levelId) {
-    if (!this._assetOrchestrator || !levelId) return;
-    Promise.resolve(this._assetOrchestrator.ensureLevel?.(levelId)).catch(() => {});
-  }
-
   startRun(seed = Date.now() >>> 0) {
     this.runMode = 'run';
     this.totalRooms = TOTAL_ROOMS;
@@ -343,6 +377,8 @@ export class Game {
   }
 
   _startSession(seed) {
+    this._sessionSeed = Number(seed) >>> 0;
+    this._lastRoomSeed = 0;
     this.rng = makeRng(seed);
     this.fragments = new FragmentManager(this.rng);
     this.roomIndex = 0;
@@ -354,7 +390,6 @@ export class Game {
     this._clearAmmoPickups();
     this._clearWeaponPickups();
     this._clearPlayerMines();
-    this._disposeRuntimeLevel();
     if (this.room) { this.room.dispose(); this.room = null; }
     // Reset boss preload guards per run so re-starting fires ensure() again
     // if the previous attempt failed.
@@ -489,34 +524,40 @@ export class Game {
   _buildCurrentRoom() {
     const roomNum = this.roomIndex + 1;
     this._spawnRoomClearedHandled = false;
-    let template;
     let variantId = null;
-    let runtimeRoom = null;
-    if (this.runMode === 'sandbox') template = SANDBOX_TEMPLATE;
-    else if (roomNum === 5) template = BOSS_TEMPLATE_5;
-    else if (roomNum === 10) template = BOSS_TEMPLATE_10;
-    else {
+    if (this.runMode === 'sandbox') {
+      this._lastRoomSeed = 0;
+      this.room = new Room({
+        scene: this.scene,
+        template: SANDBOX_TEMPLATE,
+        propTemplates: this.kitbashProps,
+      });
+    } else {
       variantId = this._variantForRoom(roomNum);
-      template = GRAYBOX_VARIANTS[variantId];
+      const roomSeed = this._roomSeedFor(roomNum);
+      const isBossRoom = roomNum === 5 || roomNum === 10;
+      this._lastRoomSeed = roomSeed;
+      this.room = new ProceduralRoom({
+        scene: this.scene,
+        seed: roomSeed,
+        wallThicknessScale: this.wallThicknessScale,
+        layoutType: isBossRoom ? 'bossArena' : 'maze',
+        arenaSize: 56,
+      });
+      const roomDebug = this.room.getDebugInfo?.();
+      console.info('[seed-debug] procedural room built', {
+        roomNum,
+        sessionSeed: this._sessionSeed >>> 0,
+        roomSeed,
+        doorA: roomDebug?.doorA || null,
+        doorB: roomDebug?.doorB || null,
+      });
     }
     this.currentRoomVariant = variantId;
     // Proactively prefetch upcoming bosses so FBX is (likely) ready on entry.
     if (this.runMode === 'run') {
       if (roomNum >= 3 && roomNum <= 5) this._triggerBossPreload(1);
       if (roomNum >= 8 && roomNum <= 10) this._triggerBossPreload(2);
-    }
-    if (this.runMode === 'run') {
-      runtimeRoom = this._tryAttachRuntimeLevel(roomNum, variantId);
-    }
-
-    if (runtimeRoom) {
-      this.room = runtimeRoom;
-    } else {
-      this.room = new Room({
-        scene: this.scene,
-        template,
-        propTemplates: this.kitbashProps,
-      });
     }
 
     this.player.x = this.room.playerSpawn.x;
@@ -533,40 +574,6 @@ export class Game {
     this.hud.showStageIntro(roomNum);
     if (variantId) this.toast(`BLOCKOUT ${variantId}: ${VARIANTS[variantId].role.toUpperCase()}`);
     this.hud.update(this.player, this.roomIndex, this.totalRooms);
-  }
-
-  _disposeRuntimeLevel() {
-    if (!this._activeRuntimeLevel) return;
-    this.scene.remove(this._activeRuntimeLevel);
-    this._activeRuntimeLevel = null;
-  }
-
-  _tryAttachRuntimeLevel(roomNum, variantId) {
-    if (this.runMode !== 'run') return null;
-    const levelId = resolveRuntimeLevelId({ roomNum, variantId, runMode: this.runMode });
-    if (!levelId) return null;
-
-    this._disposeRuntimeLevel();
-
-    const gltf = this._runtimeLevelGlbs[levelId];
-    const levelScene = gltf?.scene;
-    if (!levelScene) {
-      // Kick off a background fetch so this level is ready next time the
-      // player sees it. Current build still falls back to template layout.
-      this._triggerLevelPreload(levelId);
-      console.warn(`[runtime-level] Missing GLB for "${levelId}". Falling back to template layout.`);
-      return null;
-    }
-
-    const root = levelScene.clone(true);
-    this.scene.add(root);
-    this._activeRuntimeLevel = root;
-
-    const markerResult = collectLevelMarkers(root);
-    markerResult.warnings.forEach((warning) => {
-      console.warn(`[runtime-level:${levelId}] ${warning}`);
-    });
-    return buildRuntimeRoomFromLevel(root, markerResult.markers);
   }
 
   _variantForRoom(roomNum) {
@@ -648,6 +655,10 @@ export class Game {
   }
 
   _isSpawnPointClear(x, z, radius, { minPlayerDistance = 0, ignoreEnemy = null } = {}) {
+    if (typeof this.room?.isWalkableSpawn === 'function' && !this.room.isWalkableSpawn(x, z, radius)) {
+      return false;
+    }
+
     for (const wall of this.room.walls) {
       if (circleVsAabb(x, z, radius, wall.minX, wall.minZ, wall.maxX, wall.maxZ)) return false;
     }
@@ -792,8 +803,88 @@ export class Game {
       enemy = new Zilua({ scene: this.scene, x, z, audio: this.audio });
     }
     if (!enemy) return null;
+    this._orientEnemyOnSpawn(enemy);
     this.enemies.push(enemy);
     return enemy;
+  }
+
+  _orientEnemyOnSpawn(enemy) {
+    if (!enemy?.group) return;
+
+    // Spawned enemies default to +Z forward which can make some seeded layouts
+    // look like enemies are staring directly into walls. Choose a direction that
+    // keeps visual intent (toward player/center) but avoids near-wall headings.
+    const playerAlive = !!this.player?.alive;
+    const targetX = playerAlive ? this.player.x : 0;
+    const targetZ = playerAlive ? this.player.z : 0;
+    let dx = targetX - enemy.x;
+    let dz = targetZ - enemy.z;
+    let len = Math.hypot(dx, dz);
+
+    if (len < 0.001) {
+      dx = -enemy.x;
+      dz = -enemy.z;
+      len = Math.hypot(dx, dz);
+    }
+
+    if (len < 0.001) return;
+
+    const preferredX = dx / len;
+    const preferredZ = dz / len;
+    let bestX = preferredX;
+    let bestZ = preferredZ;
+
+    const walls = this.room?.walls || [];
+    if (walls.length > 0) {
+      const rayLen = 7;
+      const enemyRadius = Math.max(0.35, enemy.radius || this._radiusForEnemyType(enemy.type) || 0.6);
+      const startOffset = enemyRadius + 0.2;
+      const minForwardClearanceT = 0.22;
+      let bestScore = -Infinity;
+      let bestFallbackScore = -Infinity;
+      let fallbackX = preferredX;
+      let fallbackZ = preferredZ;
+      const sampleCount = 16;
+      for (let i = 0; i < sampleCount; i++) {
+        const angle = (i / sampleCount) * Math.PI * 2;
+        const cx = Math.sin(angle);
+        const cz = Math.cos(angle);
+        const startX = enemy.x + cx * startOffset;
+        const startZ = enemy.z + cz * startOffset;
+        const endX = enemy.x + cx * rayLen;
+        const endZ = enemy.z + cz * rayLen;
+        const t = segmentVsAabbs(startX, startZ, endX, endZ, walls);
+        const clearance = t === null ? 1 : Math.max(0, Math.min(1, t));
+        const align = cx * preferredX + cz * preferredZ;
+        const walkableAhead = this.room?.isWalkableSpawn?.(enemy.x + cx * 1.1, enemy.z + cz * 1.1, enemyRadius * 0.55) ?? true;
+        const score = clearance * 2.4 + align * 0.35;
+
+        // Keep a general fallback even for constrained spawns.
+        if (score > bestFallbackScore) {
+          bestFallbackScore = score;
+          fallbackX = cx;
+          fallbackZ = cz;
+        }
+
+        // Reject headings that immediately face blocked/non-walkable space.
+        if (!walkableAhead || clearance < minForwardClearanceT) continue;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestZ = cz;
+        }
+      }
+
+      if (!Number.isFinite(bestScore) || bestScore === -Infinity) {
+        bestX = fallbackX;
+        bestZ = fallbackZ;
+      }
+    }
+
+    enemy.aimX = bestX;
+    enemy.aimZ = bestZ;
+    enemy.faceAim?.();
   }
 
   spawnSummonedEnemy(type, opts = {}) {
@@ -985,7 +1076,6 @@ export class Game {
     this._clearWeaponPickups();
     this._clearPlayerMines();
     this.slashFx.clear();
-    this._disposeRuntimeLevel();
     if (this.room) { this.room.dispose(); this.room = null; }
     this.state = 'menu';
     this.runMode = 'run';
@@ -1569,20 +1659,6 @@ export class Game {
     this.cameraRig.setLead(this.input.mouse.worldX, this.input.mouse.worldZ);
     this._updateFogOfWar();
 
-    // Room cleared fallback (sandbox/debug/manual spawns)
-    if (this.runMode !== 'sandbox' && this.enemies.length === 0 && !this.room.doorOpen && !this.spawnManager?.isRoomCleared()) {
-      this.room.unlockDoor();
-      this.audio.play('roomCleared');
-      this.audio.play('doorOpen');
-      if (this.roomIndex + 1 === this.totalRooms) {
-        // Final room cleared -> victory
-        this._scheduleVictory();
-        return;
-      } else {
-        this.toast('ROOM CLEARED');
-      }
-    }
-
     // Player reached door -> advance
     if (this.runMode !== 'sandbox' && this.room.doorOpen && this.room.playerAtDoor(this.player.x, this.player.z)) {
       this._advanceRoom();
@@ -1624,7 +1700,6 @@ export class Game {
     this._clearAmmoPickups();
     this._clearWeaponPickups();
     this._clearPlayerMines();
-    this._disposeRuntimeLevel();
     if (this.room) { this.room.dispose(); this.room = null; }
     this._buildCurrentRoom();
     this._updateFogOfWar();

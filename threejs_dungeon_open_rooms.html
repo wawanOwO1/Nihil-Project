@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:transparent;font-family:var(--font-sans,sans-serif);color:var(--color-text-primary)}
+#wrap{display:flex;flex-direction:column;gap:10px;padding:12px 0}
+#canvas-wrap{width:100%;aspect-ratio:16/9;border-radius:var(--border-radius-lg,12px);overflow:hidden;border:0.5px solid var(--color-border-tertiary);background:#07070d;position:relative}
+canvas{width:100%!important;height:100%!important;display:block}
+#overlay{position:absolute;left:18px;top:18px;padding:8px 10px;border-radius:8px;background:rgba(5,8,16,.62);border:0.5px solid rgba(255,255,255,.12);font-size:12px;color:#dbe7ff;pointer-events:none}
+#controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.btn{font-size:13px;font-weight:500;padding:6px 14px;border-radius:var(--border-radius-md,8px);border:0.5px solid var(--color-border-secondary);background:transparent;color:var(--color-text-primary);cursor:pointer;transition:background .15s}
+.btn:hover{background:var(--color-background-secondary)}
+.btn.primary{background:var(--color-background-info);color:var(--color-text-info);border-color:transparent}
+.btn.primary:hover{opacity:.85}
+#seed-label{font-size:13px;color:var(--color-text-secondary);min-width:90px}
+#info{font-size:12px;color:var(--color-text-tertiary);margin-left:auto}
+#stats{font-size:12px;color:var(--color-text-secondary);display:flex;gap:16px;flex-wrap:wrap}
+span.sv{color:var(--color-text-primary);font-weight:500}
+label{font-size:13px;color:var(--color-text-secondary);display:flex;align-items:center;gap:6px}
+#hud{font-size:12px;color:var(--color-text-secondary);display:flex;gap:16px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="canvas-wrap">
+    <canvas id="c"></canvas>
+    <div id="overlay">Clear all enemies (boss included), then enter the door.</div>
+  </div>
+  <div id="controls">
+    <button class="btn primary" onclick="newLevel()">New level</button>
+    <button class="btn" onclick="prevLevel()">&#8592; Prev</button>
+    <button class="btn" onclick="nextLevel()">Next &#8594;</button>
+    <span id="seed-label">Seed: 1</span>
+    <label>Corridor width <input type="range" id="cw" min="2" max="5" value="3" step="1" style="width:80px"> <span id="cw-out">3</span></label>
+    <span id="info">WASD move · Mouse aim · LMB shoot · Shift sprint</span>
+  </div>
+  <div id="hud">
+    <span>HP: <span class="sv" id="h-hp">—</span></span>
+    <span>Enemies alive: <span class="sv" id="h-enemies">—</span></span>
+    <span>Boss: <span class="sv" id="h-boss">—</span></span>
+    <span>Door: <span class="sv" id="h-door">—</span></span>
+  </div>
+  <div id="stats">
+    <span>Rooms: <span class="sv" id="s-rooms">—</span></span>
+    <span>Arenas: <span class="sv" id="s-arenas">—</span></span>
+    <span>Min room size: <span class="sv" id="s-minroom">—</span></span>
+    <span>Corridor: <span class="sv" id="s-cw">—</span> tiles wide</span>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+function mkRng(seed){
+  let s=seed|0;
+  return ()=>{s=(s*1664525+1013904223)&0xffffffff;return(s>>>0)/0xffffffff};
+}
+
+const GW=52,GH=52;
+const MIN_LEAF=10;
+const MIN_ROOM=7;
+const PAD=2;
+
+function bsp(x,y,w,h,depth,rng){
+  const node={x,y,w,h,left:null,right:null,room:null,isArena:false};
+  const canSplit=depth>0&&w>=MIN_LEAF*2&&h>=MIN_LEAF*2;
+  if(!canSplit){
+    const minW=MIN_ROOM,minH=MIN_ROOM;
+    const maxW=Math.max(minW,w-PAD*2);
+    const maxH=Math.max(minH,h-PAD*2);
+    const rw=minW+Math.floor(rng()*(maxW-minW+1));
+    const rh=minH+Math.floor(rng()*(maxH-minH+1));
+    const rx=x+PAD+Math.floor(rng()*Math.max(1,w-rw-PAD*2));
+    const ry=y+PAD+Math.floor(rng()*Math.max(1,h-rh-PAD*2));
+    node.room={x:rx,y:ry,w:rw,h:rh};
+    node.isArena=(rw>=9&&rh>=9);
+    return node;
+  }
+  const horiz=(w<h)||(!( h<w)&&rng()<0.5);
+  if(horiz){
+    const minSplit=MIN_LEAF,range=h-MIN_LEAF*2;
+    const split=minSplit+Math.floor(rng()*Math.max(1,range));
+    node.left=bsp(x,y,w,split,depth-1,rng);
+    node.right=bsp(x,y+split,w,h-split,depth-1,rng);
+  } else {
+    const minSplit=MIN_LEAF,range=w-MIN_LEAF*2;
+    const split=minSplit+Math.floor(rng()*Math.max(1,range));
+    node.left=bsp(x,y,split,h,depth-1,rng);
+    node.right=bsp(x+split,y,w-split,h,depth-1,rng);
+  }
+  return node;
+}
+
+function getRoom(node){
+  if(node.room)return node.room;
+  const l=node.left?getRoom(node.left):null;
+  const r=node.right?getRoom(node.right):null;
+  if(!l)return r;if(!r)return l;
+  return Math.random()<0.5?l:r;
+}
+
+function paintCorridor(grid,x1,y1,x2,y2,cw){
+  const half=Math.floor(cw/2);
+  const mx=x1,my=y2;
+  for(let x=Math.min(x1,mx);x<=Math.max(x1,mx);x++)
+    for(let o=-half;o<cw-half;o++){const cy=y1+o;if(cy>=0&&cy<GH&&x>=0&&x<GW)grid[cy*GW+x]=1;}
+  for(let y=Math.min(y1,my);y<=Math.max(y1,my);y++)
+    for(let o=-half;o<cw-half;o++){const cx=mx+o;if(cx>=0&&cx<GW&&y>=0&&y<GH)grid[y*GW+cx]=1;}
+  for(let x=Math.min(mx,x2);x<=Math.max(mx,x2);x++)
+    for(let o=-half;o<cw-half;o++){const cy=y2+o;if(cy>=0&&cy<GH&&x>=0&&x<GW)grid[cy*GW+x]=1;}
+}
+
+function connectTree(node,grid,corridors,cw){
+  if(!node.left||!node.right)return;
+  const a=getRoom(node.left),b=getRoom(node.right);
+  if(a&&b){
+    const ax=Math.floor(a.x+a.w/2),ay=Math.floor(a.y+a.h/2);
+    const bx=Math.floor(b.x+b.w/2),by=Math.floor(b.y+b.h/2);
+    paintCorridor(grid,ax,ay,bx,by,cw);
+    corridors.push({x1:ax,y1:ay,x2:bx,y2:by});
+  }
+  connectTree(node.left,grid,corridors,cw);
+  connectTree(node.right,grid,corridors,cw);
+}
+
+function collectRooms(node,out){
+  if(node.room){out.push({...node.room,isArena:node.isArena});return;}
+  if(node.left)collectRooms(node.left,out);
+  if(node.right)collectRooms(node.right,out);
+}
+
+function generateLevel(seed,cw){
+  const rng=mkRng(seed);
+  const grid=new Uint8Array(GW*GH);
+  const root=bsp(0,0,GW,GH,3,rng);
+  const rooms=[];collectRooms(root,rooms);
+  for(const r of rooms){
+    for(let dy=0;dy<r.h;dy++)for(let dx=0;dx<r.w;dx++)grid[(r.y+dy)*GW+(r.x+dx)]=1;
+  }
+  const corridors=[];
+  connectTree(root,grid,corridors,cw);
+  for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
+    if(grid[cy*GW+cx]!==0)continue;
+    let adj=false;
+    for(let dy=-1;dy<=1&&!adj;dy++)for(let dx=-1;dx<=1&&!adj;dx++){
+      const nx=cx+dx,ny=cy+dy;
+      if(nx>=0&&nx<GW&&ny>=0&&ny<GH&&grid[ny*GW+nx]===1)adj=true;
+    }
+    if(adj)grid[cy*GW+cx]=2;
+  }
+  return {grid,rooms,corridors};
+}
+
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x06060c);
+scene.fog=new THREE.Fog(0x06060c,35,75);
+
+const camera=new THREE.PerspectiveCamera(52,16/9,0.1,200);
+camera.position.set(26,26,32);
+
+const ambient=new THREE.AmbientLight(0x2a2a4a,0.7);
+scene.add(ambient);
+
+const sun=new THREE.DirectionalLight(0xffe0cc,1.1);
+sun.position.set(12,24,12);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.near=1;sun.shadow.camera.far=100;
+sun.shadow.camera.left=-35;sun.shadow.camera.right=55;
+sun.shadow.camera.top=55;sun.shadow.camera.bottom=-15;
+scene.add(sun);
+
+const fill=new THREE.DirectionalLight(0x3355aa,0.25);
+fill.position.set(-8,6,-8);scene.add(fill);
+
+const matFloor=new THREE.MeshLambertMaterial({color:0x1e1e2e});
+const matArena=new THREE.MeshLambertMaterial({color:0x252535});
+const matWallBot=new THREE.MeshLambertMaterial({color:0x3a3a55});
+const matWallTop=new THREE.MeshLambertMaterial({color:0x4a4a6e});
+
+const geoFloor=new THREE.BoxGeometry(1,0.2,1);
+const geoWall=new THREE.BoxGeometry(1,1.8,1);
+const geoCap=new THREE.BoxGeometry(1,0.18,1);
+const geoPlayer=new THREE.CylinderGeometry(0.32,0.36,0.9,10);
+const geoEnemy=new THREE.BoxGeometry(0.72,0.72,0.72);
+const geoBoss=new THREE.BoxGeometry(1.3,1.3,1.3);
+const geoDoor=new THREE.BoxGeometry(1,1.8,0.28);
+const geoBullet=new THREE.SphereGeometry(0.1,8,8);
+const matPlayer=new THREE.MeshLambertMaterial({color:0x5ad3ff});
+const matEnemy=new THREE.MeshLambertMaterial({color:0xee5566});
+const matBoss=new THREE.MeshLambertMaterial({color:0xb86bff});
+const matDoorClosed=new THREE.MeshLambertMaterial({color:0xb35a4a});
+const matDoorOpen=new THREE.MeshLambertMaterial({color:0x46b878});
+const matBullet=new THREE.MeshLambertMaterial({color:0xffec8a});
+
+let floorCells=new Set();
+let arenaCells=new Set();
+let player={mesh:null,pos:new THREE.Vector3(),hp:100,speed:7,sprint:1.5,fireCd:0,hitCd:0,radius:0.35};
+let door={mesh:null,pos:new THREE.Vector3(),open:false,radius:0.8};
+let enemies=[];
+let bullets=[];
+let keys=Object.create(null);
+let mouseWorld=new THREE.Vector3();
+let raycaster=new THREE.Raycaster();
+let mouseNdc=new THREE.Vector2(0,0);
+let mouseDown=false;
+let gameCleared=false;
+let levelTransitionTimer=0;
+const overlay=document.getElementById('overlay');
+
+function clearScene(){
+  const rm=[];scene.traverse(o=>{if(o.isMesh)rm.push(o);});rm.forEach(o=>scene.remove(o));
+}
+
+function buildScene(level){
+  clearScene();
+  const{grid,rooms,corridors}=level;
+  arenaCells=new Set();
+  floorCells=new Set();
+  for(const r of rooms){
+    if(r.isArena){
+      for(let dy=0;dy<r.h;dy++)for(let dx=0;dx<r.w;dx++)arenaCells.add((r.y+dy)*GW+(r.x+dx));
+    }
+  }
+  let floorN=0;
+  for(let cy=0;cy<GH;cy++)for(let cx=0;cx<GW;cx++){
+    const v=grid[cy*GW+cx];
+    if(v===0)continue;
+    if(v===1){
+      floorN++;
+      floorCells.add(cy*GW+cx);
+      const isA=arenaCells.has(cy*GW+cx);
+      const m=new THREE.Mesh(geoFloor,isA?matArena:matFloor);
+      m.position.set(cx,0,cy);m.receiveShadow=true;scene.add(m);
+    } else if(v===2){
+      const mw=new THREE.Mesh(geoWall,matWallBot);
+      mw.position.set(cx,0.8,cy);mw.castShadow=true;mw.receiveShadow=true;scene.add(mw);
+      const mc=new THREE.Mesh(geoCap,matWallTop);
+      mc.position.set(cx,1.79,cy);mc.castShadow=true;scene.add(mc);
+    }
+  }
+  const arenas=rooms.filter(r=>r.isArena);
+  document.getElementById('s-rooms').textContent=rooms.length;
+  document.getElementById('s-arenas').textContent=arenas.length;
+  document.getElementById('s-minroom').textContent=MIN_ROOM+'×'+MIN_ROOM;
+  document.getElementById('s-cw').textContent=corrWidth;
+  spawnGameplay(rooms,arenas);
+}
+
+function cellKey(x,z){return z*GW+x;}
+function isWalkable(x,z){
+  if(x<0||z<0||x>=GW||z>=GH)return false;
+  return floorCells.has(cellKey(x,z));
+}
+function clampToWalkable(pos){
+  const cx=Math.round(pos.x),cz=Math.round(pos.z);
+  if(isWalkable(cx,cz))return pos;
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+  for(const d of dirs){
+    const nx=cx+d[0],nz=cz+d[1];
+    if(isWalkable(nx,nz)){pos.x=nx;pos.z=nz;return pos;}
+  }
+  return pos;
+}
+function centerOfRoom(r){
+  return new THREE.Vector3(r.x+r.w/2,0.55,r.y+r.h/2);
+}
+function pickWalkableInRoom(room,tries=24){
+  for(let i=0;i<tries;i++){
+    const x=room.x+0.8+Math.random()*Math.max(0.4,room.w-1.6);
+    const z=room.y+0.8+Math.random()*Math.max(0.4,room.h-1.6);
+    if(isWalkable(Math.round(x),Math.round(z)))return new THREE.Vector3(x,0,z);
+  }
+  const c=centerOfRoom(room);
+  return new THREE.Vector3(c.x,0,c.z);
+}
+function spawnGameplay(rooms,arenas){
+  enemies.forEach(e=>scene.remove(e.mesh));
+  bullets.forEach(b=>scene.remove(b.mesh));
+  enemies=[];bullets=[];gameCleared=false;levelTransitionTimer=0;
+
+  const spawnRoom=rooms[0]||{x:2,y:2,w:6,h:6};
+  const pPos=centerOfRoom(spawnRoom);
+  if(player.mesh)scene.remove(player.mesh);
+  player.mesh=new THREE.Mesh(geoPlayer,matPlayer);
+  player.mesh.castShadow=true;
+  player.pos.copy(pPos);
+  player.mesh.position.copy(player.pos);
+  scene.add(player.mesh);
+  player.hp=100;
+  player.fireCd=0;
+  player.hitCd=0;
+
+  const bossRoom=(arenas.length?arenas:[...rooms].sort((a,b)=>b.w*b.h-a.w*a.h))[0];
+  const exitRoom=rooms[rooms.length-1]||bossRoom||spawnRoom;
+  const dPos=centerOfRoom(exitRoom);
+  dPos.y=1;
+  if(door.mesh)scene.remove(door.mesh);
+  door.mesh=new THREE.Mesh(geoDoor,matDoorClosed);
+  door.pos.copy(dPos);
+  door.mesh.position.copy(door.pos);
+  door.open=false;
+  scene.add(door.mesh);
+
+  let bossSpawned=false;
+  rooms.forEach((r,i)=>{
+    if(i===0||r===exitRoom)return;
+    const ec=Math.min(3,Math.max(1,Math.floor((r.w*r.h)/45)));
+    for(let n=0;n<ec;n++){
+      const m=new THREE.Mesh(geoEnemy,matEnemy);
+      const p=pickWalkableInRoom(r);
+      const ex=p.x;
+      const ez=p.z;
+      m.position.set(ex,0.45,ez);
+      m.castShadow=true;
+      scene.add(m);
+      enemies.push({mesh:m,type:'enemy',hp:30,speed:2.2,radius:0.38});
+    }
+  });
+  if(bossRoom){
+    const m=new THREE.Mesh(geoBoss,matBoss);
+    const bp=pickWalkableInRoom(bossRoom);bp.y=0.9;
+    m.position.copy(bp);m.castShadow=true;scene.add(m);
+    enemies.push({mesh:m,type:'boss',hp:220,speed:1.2,radius:0.7});
+    bossSpawned=true;
+  }
+
+  document.getElementById('h-boss').textContent=bossSpawned?'Alive':'Missing';
+  overlay.textContent='Clear all enemies (boss included), then enter the door.';
+  updateCam();
+  updateHud();
+}
+function updateCam(){
+  const target=new THREE.Vector3(player.pos.x,0,player.pos.z);
+  camera.position.lerp(new THREE.Vector3(player.pos.x,26,player.pos.z+17),0.12);
+  camera.lookAt(target);
+}
+function updateHud(){
+  const alive=enemies.filter(e=>e.hp>0).length;
+  const boss=enemies.find(e=>e.type==='boss'&&e.hp>0);
+  document.getElementById('h-hp').textContent=Math.max(0,Math.round(player.hp));
+  document.getElementById('h-enemies').textContent=alive;
+  document.getElementById('h-boss').textContent=boss?Math.round(boss.hp):'Dead';
+  document.getElementById('h-door').textContent=door.open?'Open':'Locked';
+}
+function fireBullet(){
+  const d=mouseWorld.clone().sub(player.pos);d.y=0;
+  if(d.lengthSq()<0.05)return;
+  d.normalize();
+  const mesh=new THREE.Mesh(geoBullet,matBullet);
+  mesh.position.copy(player.pos).addScaledVector(d,0.6);
+  scene.add(mesh);
+  bullets.push({mesh,vel:d.multiplyScalar(24),ttl:1.3,dmg:24});
+}
+function updatePlayer(dt){
+  const sprint=(keys.ShiftLeft||keys.ShiftRight)?player.sprint:1;
+  const vx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  const vz=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  if(vx||vz){
+    const dir=new THREE.Vector3(vx,0,vz).normalize().multiplyScalar(player.speed*sprint*dt);
+    const next=player.pos.clone().add(dir);
+    clampToWalkable(next);
+    player.pos.copy(next);
+  }
+  player.mesh.position.copy(player.pos);
+  const aim=mouseWorld.clone().sub(player.pos);aim.y=0;
+  if(aim.lengthSq()>0.01)player.mesh.rotation.y=Math.atan2(aim.x,aim.z);
+  player.fireCd=Math.max(0,player.fireCd-dt);
+  if(mouseDown&&player.fireCd<=0){
+    fireBullet();
+    player.fireCd=0.14;
+  }
+  player.hitCd=Math.max(0,player.hitCd-dt);
+}
+function updateBullets(dt){
+  for(let i=bullets.length-1;i>=0;i--){
+    const b=bullets[i];
+    b.ttl-=dt;
+    b.mesh.position.addScaledVector(b.vel,dt);
+    const cx=Math.round(b.mesh.position.x),cz=Math.round(b.mesh.position.z);
+    if(!isWalkable(cx,cz)||b.ttl<=0){
+      scene.remove(b.mesh);bullets.splice(i,1);continue;
+    }
+    let hit=false;
+    for(const e of enemies){
+      if(e.hp<=0)continue;
+      const d=e.mesh.position.distanceTo(b.mesh.position);
+      if(d<e.radius+0.14){
+        e.hp-=b.dmg;
+        hit=true;
+        if(e.hp<=0)scene.remove(e.mesh);
+        break;
+      }
+    }
+    if(hit){scene.remove(b.mesh);bullets.splice(i,1);}
+  }
+}
+function updateEnemies(dt){
+  for(const e of enemies){
+    if(e.hp<=0)continue;
+    const toP=player.pos.clone().sub(e.mesh.position);toP.y=0;
+    const dist=toP.length();
+    if(dist>0.001){
+      toP.normalize();
+      const step=Math.min(dist,e.speed*dt);
+      const next=e.mesh.position.clone().addScaledVector(toP,step);
+      const cx=Math.round(next.x),cz=Math.round(next.z);
+      if(isWalkable(cx,cz))e.mesh.position.copy(next);
+      e.mesh.rotation.y=Math.atan2(toP.x,toP.z);
+    }
+    if(dist<e.radius+player.radius+0.1&&player.hitCd<=0){
+      player.hp-=e.type==='boss'?18:10;
+      player.hitCd=0.45;
+    }
+  }
+  enemies=enemies.filter(e=>e.hp>0);
+}
+function updateDoor(dt){
+  if(!door.open&&enemies.length===0){
+    door.open=true;
+    door.mesh.material=matDoorOpen;
+    overlay.textContent='Door unlocked. Move to the green door.';
+  }
+  if(door.open){
+    const d=player.pos.distanceTo(door.pos);
+    if(d<door.radius){
+      gameCleared=true;
+      levelTransitionTimer+=dt;
+      overlay.textContent='Level cleared. Loading next seed...';
+      if(levelTransitionTimer>0.35)nextLevel();
+    }
+  }
+}
+function updateMouseAim(clientX,clientY){
+  const rect=canvas.getBoundingClientRect();
+  mouseNdc.x=((clientX-rect.left)/rect.width)*2-1;
+  mouseNdc.y=-((clientY-rect.top)/rect.height)*2+1;
+  raycaster.setFromCamera(mouseNdc,camera);
+  const planeY=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+  raycaster.ray.intersectPlane(planeY,mouseWorld);
+}
+window.addEventListener('keydown',e=>{keys[e.code]=true;});
+window.addEventListener('keyup',e=>{keys[e.code]=false;});
+window.addEventListener('blur',()=>{keys=Object.create(null);mouseDown=false;});
+canvas.addEventListener('mousedown',e=>{mouseDown=true;updateMouseAim(e.clientX,e.clientY);});
+window.addEventListener('mouseup',()=>{mouseDown=false;});
+window.addEventListener('mousemove',e=>updateMouseAim(e.clientX,e.clientY));
+
+let seeds=Array.from({length:30},(_,i)=>i+1);
+let idx=0,corrWidth=3;
+
+const cwSlider=document.getElementById('cw');
+const cwOut=document.getElementById('cw-out');
+cwSlider.addEventListener('input',()=>{
+  corrWidth=+cwSlider.value;cwOut.textContent=corrWidth;
+  loadSeed(seeds[idx]);
+});
+
+function loadSeed(s){
+  document.getElementById('seed-label').textContent='Seed: '+s;
+  const lv=generateLevel(s,corrWidth);
+  buildScene(lv);
+}
+function newLevel(){idx=Math.floor(Math.random()*seeds.length);loadSeed(seeds[idx]);}
+function nextLevel(){idx=(idx+1)%seeds.length;loadSeed(seeds[idx]);}
+function prevLevel(){idx=(idx-1+seeds.length)%seeds.length;loadSeed(seeds[idx]);}
+
+function resize(){
+  const w=canvas.parentElement.clientWidth,h=w*(9/16);
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas.parentElement);resize();
+let last=performance.now();
+(function animate(now){
+  requestAnimationFrame(animate);
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  if(player.mesh){
+    updatePlayer(dt);
+    updateBullets(dt);
+    updateEnemies(dt);
+    updateDoor(dt);
+    if(player.hp<=0){
+      overlay.textContent='You died. Restarting level...';
+      newLevel();
+    }
+    updateCam();
+    updateHud();
+  }
+  renderer.render(scene,camera);
+})(last);
+loadSeed(1);
+</script>
+</body>
+</html>

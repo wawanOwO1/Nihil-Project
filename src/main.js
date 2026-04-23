@@ -11,11 +11,20 @@ import {
   resolveModelVersionToken,
 } from './engine/modelHotReload.js';
 import { Game } from './game/game.js';
-import { RUNTIME_LEVEL_MODEL_PATHS } from './game/runtimeLevelRouting.js';
 import { HUD } from './game/hud.js';
 import { MenuController } from './game/ui/menuCtl.js';
 
 const CANVAS = document.getElementById('game');
+const WALL_THICKNESS_SCALE_PARAM = 'wallThickness';
+
+function resolveWallThicknessScale(search = window.location.search) {
+  const raw = new URLSearchParams(search).get(WALL_THICKNESS_SCALE_PARAM);
+  if (raw == null || raw === '') return 1;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 1;
+  // Keep bounds permissive for quick art tuning while preventing degenerate values.
+  return Math.max(0.1, Math.min(2, parsed));
+}
 
 function bindUiHoverSfx(audio) {
   let hoveredEl = null;
@@ -158,14 +167,17 @@ async function boot() {
   const camera = createCamera();
   const postprocess = createDualTonePostprocess(renderer, scene, camera, {
     enabled: true,
+    pixelEnabled: true,
+    dualToneEnabled: true,
+    pixelSize: 2.5,
+    normalEdgeStrength: 0.3,
+    depthEdgeStrength: 0.4,
     shadowColor: 0x03121a,
     highlightColor: 0xe2385b,
     threshold: 0.42,
     softness: 0.12,
     contrast: 0.9,
     saturationMix: 0.9,
-    lutEnabled: false,
-    lutIntensity: 2,
   });
   // Handy for live tweaking from devtools without code edits.
   window.__dualTone = {
@@ -262,14 +274,25 @@ async function boot() {
     });
 
   const hud = new HUD();
-  const game = new Game({ scene, cameraRig, audio, input, assets, hud, menuCtl });
+  const wallThicknessScale = resolveWallThicknessScale();
+  const game = new Game({
+    scene,
+    cameraRig,
+    audio,
+    input,
+    assets,
+    hud,
+    menuCtl,
+    wallThicknessScale,
+  });
+  // Dev tweak: append ?wallThickness=0.7 (or other value) to tune thickness quickly.
+  window.__wallThicknessScale = wallThicknessScale;
   // Start with empty assets so gameplay works immediately with procedural fallbacks.
   game.setAssets({
     playerFbx: null,
     boss01Fbx: null,
     boss02Fbx: null,
     kitbashFbx: null,
-    runtimeLevelGlbs: { A: null, B: null, C: null, boss: null },
   });
 
   // ---- Background asset orchestrator (menu never blocks on these) ----
@@ -369,16 +392,6 @@ async function boot() {
     return boss02Fbx;
   };
 
-  const loadLevelGlb = async (id) => {
-    const path = RUNTIME_LEVEL_MODEL_PATHS[id];
-    if (!path) return null;
-    const gltf = await assets.loadGLTF(path).catch(() => null);
-    if (gltf?.scene) prepareModel(gltf.scene);
-    const current = game._runtimeLevelGlbs || {};
-    game.setAssets({ runtimeLevelGlbs: { ...current, [id]: gltf } });
-    return gltf;
-  };
-
   // Singleton-promise wrappers so triggers can be called repeatedly cheaply.
   const once = (fn) => {
     let p = null;
@@ -388,12 +401,6 @@ async function boot() {
     ensurePlayer: once(loadPlayerAssets),
     ensureBoss01: once(loadBoss01Assets),
     ensureBoss02: once(loadBoss02Assets),
-    _levelPromises: {},
-    ensureLevel(id) {
-      if (!id) return Promise.resolve(null);
-      if (!this._levelPromises[id]) this._levelPromises[id] = loadLevelGlb(id);
-      return this._levelPromises[id];
-    },
   };
   game.setAssetOrchestrator(assetOrchestrator);
 
@@ -420,12 +427,6 @@ async function boot() {
   (async () => {
     await yieldToFrame();
     await assetOrchestrator.ensurePlayer();
-    await yieldToFrame();
-    await assetOrchestrator.ensureLevel('A');
-    await yieldToFrame();
-    await assetOrchestrator.ensureLevel('B');
-    await yieldToFrame();
-    await assetOrchestrator.ensureLevel('C');
     // Boss FBX are optional and disabled during jam stabilization.
     if (ENABLE_BOSS_FBX) {
       await yieldToFrame();

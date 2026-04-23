@@ -155,6 +155,7 @@ export class SpawnManager {
     this.onRoomCleared = null;  // callback: () => void
     this.onWaveStart   = null;  // callback: (waveIndex) => void
     this.onEnemySpawned = null; // callback: (enemy, type) => void
+    this.resolveSpawnPosition = null; // optional callback: (strategy, options, descriptor) => {x,z}
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────
@@ -200,6 +201,20 @@ export class SpawnManager {
    */
   aliveCount() {
     return this._activeEnemies.filter(e => e.isAlive).length;
+  }
+
+  /**
+   * Returns true while current/next spawn callbacks are still pending.
+   */
+  hasPendingSpawns() {
+    return this._pendingSpawnCount > 0;
+  }
+
+  /**
+   * Returns true if this room encounter has produced any enemy so far.
+   */
+  hasSpawnedAnyEnemy() {
+    return this._spawnedEnemyCount > 0;
   }
 
   /**
@@ -261,7 +276,10 @@ export class SpawnManager {
 
   _spawnEnemy(descriptor) {
     const { type, position, edgeSide, variant, phase, enrageThreshold } = descriptor;
-    const pos2D = resolveSpawnPosition(position, { edgeSide });
+    const customPos = typeof this.resolveSpawnPosition === "function"
+      ? this.resolveSpawnPosition(position, { edgeSide }, descriptor)
+      : null;
+    const pos2D = customPos || resolveSpawnPosition(position, { edgeSide });
 
     // y = 0 assumes a flat room; adjust if your terrain has height variation
     const worldPos = { x: pos2D.x, y: 0, z: pos2D.z };

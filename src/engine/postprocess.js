@@ -1,24 +1,22 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { RenderPixelatedPass } from 'three/examples/jsm/postprocessing/RenderPixelatedPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { LUTPass } from 'three/examples/jsm/postprocessing/LUTPass.js';
-import { LUTImageLoader } from 'three/examples/jsm/loaders/LUTImageLoader.js';
-import { LUTCubeLoader } from 'three/examples/jsm/loaders/LUTCubeLoader.js';
-import { LUT3dlLoader } from 'three/examples/jsm/loaders/LUT3dlLoader.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 const DEFAULTS = {
   enabled: true,
+  pixelEnabled: true,
+  dualToneEnabled: true,
+  pixelSize: 4,
+  normalEdgeStrength: 0.3,
+  depthEdgeStrength: 0.4,
   shadowColor: 0x08080a,
   highlightColor: 0xe13a5d,
   threshold: 0.46,
   softness: 0.11,
   contrast: 1.3,
   saturationMix: 0.92,
-  lutEnabled: false,
-  lutIntensity: 1.0,
 };
 
 const DualToneShader = {
@@ -82,46 +80,36 @@ export function createDualTonePostprocess(renderer, scene, camera, options = {})
   const composer = new EffectComposer(renderer);
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(window.innerWidth, window.innerHeight);
-  composer.addPass(new RenderPass(scene, camera));
 
+  const renderPixelatedPass = new RenderPixelatedPass(state.pixelSize, scene, camera);
+  composer.addPass(renderPixelatedPass);
   const dualTonePass = new ShaderPass(DualToneShader);
-  dualTonePass.enabled = Boolean(state.enabled);
   composer.addPass(dualTonePass);
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.6,
-    0.4,
-    0.55,
-  );
-  bloomPass.strength = 0.6;
-  bloomPass.radius = 0.4;
-  bloomPass.threshold = 0.55;
-  composer.addPass(bloomPass);
-  const lutPass = new LUTPass();
-  lutPass.enabled = false;
-  composer.addPass(lutPass);
   composer.addPass(new OutputPass());
 
   const applyState = () => {
-    dualTonePass.enabled = Boolean(state.enabled);
+    renderPixelatedPass.enabled = Boolean(state.enabled && state.pixelEnabled);
+    renderPixelatedPass.setPixelSize(Math.max(1, Math.floor(state.pixelSize)));
+    renderPixelatedPass.normalEdgeStrength = state.normalEdgeStrength;
+    renderPixelatedPass.depthEdgeStrength = state.depthEdgeStrength;
+
+    dualTonePass.enabled = Boolean(state.enabled && state.dualToneEnabled);
     writeColor(dualTonePass.uniforms.shadowColor.value, state.shadowColor);
     writeColor(dualTonePass.uniforms.highlightColor.value, state.highlightColor);
     dualTonePass.uniforms.threshold.value = state.threshold;
     dualTonePass.uniforms.softness.value = state.softness;
     dualTonePass.uniforms.contrast.value = state.contrast;
     dualTonePass.uniforms.saturationMix.value = state.saturationMix;
-    lutPass.enabled = Boolean(state.lutEnabled && lutPass.lut);
-    lutPass.intensity = state.lutIntensity;
   };
   applyState();
 
-  const imageLoader = new LUTImageLoader();
-  const cubeLoader = new LUTCubeLoader();
-  const lut3dlLoader = new LUT3dlLoader();
-
   return {
     render(dt) {
-      composer.render(dt);
+      if (state.enabled) {
+        composer.render(dt);
+      } else {
+        renderer.render(scene, camera);
+      }
     },
     resize(width, height) {
       composer.setSize(width, height);
@@ -130,31 +118,13 @@ export function createDualTonePostprocess(renderer, scene, camera, options = {})
       Object.assign(state, next);
       applyState();
     },
-    setLutTexture3D(texture3D) {
-      lutPass.lut = texture3D || null;
-      applyState();
-    },
-    async loadLutImage(url) {
-      const result = await imageLoader.loadAsync(url);
-      lutPass.lut = result.texture3D;
-      applyState();
-      return result;
-    },
-    async loadLutCube(url) {
-      const result = await cubeLoader.loadAsync(url);
-      lutPass.lut = result.texture3D;
-      applyState();
-      return result;
-    },
-    async loadLut3dl(url) {
-      const result = await lut3dlLoader.loadAsync(url);
-      lutPass.lut = result.texture3D;
-      applyState();
-      return result;
-    },
+    // Backward-compatible no-op APIs retained for existing debug scripts.
+    setLutTexture3D() {},
+    async loadLutImage() { return null; },
+    async loadLutCube() { return null; },
+    async loadLut3dl() { return null; },
     clearLut() {
-      lutPass.lut = null;
-      applyState();
+      return null;
     },
     getOptions() {
       return { ...state };
