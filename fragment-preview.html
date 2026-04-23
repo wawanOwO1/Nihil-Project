@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <title>Nihil Project - Fragment Preview</title>
+    <link rel="stylesheet" media="screen" href="https://fontlibrary.org//face/umberto" type="text/css" />
+    <link rel="stylesheet" media="screen" href="https://fontlibrary.org//face/vg-5000-master" type="text/css" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <style>
+      .preview-shell {
+        position: fixed;
+        inset: 0;
+        padding: 22px;
+        display: grid;
+        align-content: start;
+        gap: 12px;
+        background:
+          radial-gradient(ellipse at top, rgba(228, 40, 90, 0.12), transparent 56%),
+          #030f0d;
+      }
+      .preview-panel {
+        width: min(720px, 100%);
+        border: 1px solid rgba(228, 40, 90, 0.3);
+        background: rgba(3, 15, 13, 0.82);
+        padding: 14px 16px;
+        color: #f2e7ec;
+        letter-spacing: 2px;
+      }
+      .preview-title {
+        margin: 0 0 8px 0;
+        color: #e4285a;
+        font-size: 17px;
+      }
+      .preview-actions {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .preview-actions button {
+        width: auto;
+        min-width: 140px;
+      }
+      .preview-meta {
+        margin-top: 8px;
+        font-size: 11px;
+        opacity: 0.8;
+      }
+      .preview-picked {
+        margin-top: 6px;
+        min-height: 20px;
+        color: #ff9db5;
+        font-size: 11px;
+      }
+      .preview-link {
+        color: #8acaff;
+        text-decoration: none;
+      }
+      .preview-link:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div class="preview-shell">
+        <div class="preview-panel">
+          <h1 class="preview-title">FRAGMENT CARD PREVIEW</h1>
+          <div class="preview-actions">
+            <button id="btn-preview-draw" class="primary" type="button">DRAW 3 CARDS</button>
+            <button id="btn-preview-reset" class="secondary" type="button">RESET STACK</button>
+            <a class="preview-link" href="/">Open main game</a>
+          </div>
+          <div id="preview-meta" class="preview-meta"></div>
+          <div id="preview-picked" class="preview-picked"></div>
+        </div>
+      </div>
+
+      <div id="fragment-draft" class="overlay hidden">
+        <div class="draft-inner">
+          <div class="draft-title-meta"><span class="draft-title-count">1</span> DRAW REMAINING</div>
+          <div class="draft-title">CHOOSE YOUR CARDS</div>
+          <div class="draft-sub">Preview mode: card stack behavior</div>
+          <div id="draft-cards" class="draft-cards"></div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/fragmentPreview.js"></script>
+  </body>
+</html>

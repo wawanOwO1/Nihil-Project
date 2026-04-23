@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <meta name="theme-color" content="#030f0d" />
+    <title>Nihil Project</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Coda:wght@400;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" media="screen" href="https://fontlibrary.org//face/umberto" type="text/css" />
+    <link rel="stylesheet" media="screen" href="https://fontlibrary.org//face/vg-5000-master" type="text/css" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <script async src="https://vibej.am/2026/widget.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+
+      <div id="hud" class="hud hidden">
+        <div class="hud-top">
+          <div class="hp">
+            <span class="hp-label">HP</span>
+            <div class="hp-bar"><div id="hp-fill"></div></div>
+            <span id="hp-text">5 / 5</span>
+          </div>
+          <div class="room-counter">ROOM <span id="room-num">1</span> / <span id="room-total">10</span></div>
+          <div class="dash">
+            <span class="dash-label">STAMINA</span>
+            <div class="dash-pip"><div id="dash-fill"></div></div>
+          </div>
+          <div class="weapons-hud">
+            <div class="weapon-slot" id="weapon-left-slot">
+              <span class="weapon-slot-label">LEFT</span>
+              <span id="weapon-left-name">AKATSUKI AR</span>
+              <span id="weapon-left-ammo">8 / 120</span>
+            </div>
+            <div class="weapon-slot" id="weapon-right-slot">
+              <span class="weapon-slot-label">RIGHT</span>
+              <span id="weapon-right-name">KAITO SHORTSWORD</span>
+              <span id="weapon-right-ammo">MELEE</span>
+            </div>
+          </div>
+        </div>
+        <div class="hud-bottom">
+          <div id="fragments-list" class="fragments-list"></div>
+        </div>
+        <div id="stage-intro" class="stage-intro" aria-hidden="true">
+          <div class="stage-intro-frame">
+            <div id="stage-intro-main" class="stage-intro-main">DEPTH LEVEL .01</div>
+            <div id="stage-intro-sub" class="stage-intro-sub">NIGHT CITY</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="menu" class="overlay main-menu hidden">
+        <div class="stars" aria-hidden="true"></div>
+        <div class="nebula" aria-hidden="true"></div>
+
+        <div class="title-banner">
+          <div class="title-banner-inner">
+            <h1 class="game-title">
+              <span class="title-line">NIHIL</span>
+              <span class="title-line">PROJECT</span>
+            </h1>
+            <div class="title-dots" aria-hidden="true">
+              <span></span>
+              <span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span>
+              <span></span><span></span>
+              <span></span><span></span><span></span><span></span>
+              <span></span>
+            </div>
+          </div>
+          <div class="version">VER 0.1.0</div>
+        </div>
+
+        <div class="menu-inner">
+          <div class="section-label">MAIN /</div>
+          <div class="menu-actions">
+            <button id="btn-start" class="primary">NEW RUN</button>
+            <button id="btn-sandbox" class="secondary">SANDBOX</button>
+          </div>
+          <div class="controls">
+            <div><kbd>WASD</kbd> move</div>
+            <div><kbd>SHIFT</kbd> run</div>
+            <div><kbd>MOUSE</kbd> aim</div>
+            <div><kbd>LMB/RMB</kbd> left/right fire</div>
+            <div><kbd>E/F</kbd> equip nearby weapon</div>
+            <div><kbd>SPACE</kbd> dash</div>
+            <div><kbd>ESC</kbd> pause</div>
+          </div>
+          <div class="audio-settings">
+            <div class="audio-title">AUDIO</div>
+            <label>MASTER <input type="range" min="0" max="100" step="1" data-audio-control="master" /></label>
+            <label>SFX <input type="range" min="0" max="100" step="1" data-audio-control="sfx" /></label>
+            <label>MUSIC <input type="range" min="0" max="100" step="1" data-audio-control="music" /></label>
+          </div>
+          <div id="menu-loading-status" class="menu-loading-status" aria-live="polite" hidden>
+            <span class="menu-loading-dot" aria-hidden="true"></span>
+            <span class="menu-loading-text"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="pause" class="overlay hidden">
+        <div class="menu-inner">
+          <div class="logo small">PAUSED</div>
+          <button id="btn-resume" class="primary">RESUME</button>
+          <button id="btn-quit" class="secondary">QUIT RUN</button>
+          <div class="audio-settings compact">
+            <div class="audio-title">AUDIO</div>
+            <label>MASTER <input type="range" min="0" max="100" step="1" data-audio-control="master" /></label>
+            <label>SFX <input type="range" min="0" max="100" step="1" data-audio-control="sfx" /></label>
+            <label>MUSIC <input type="range" min="0" max="100" step="1" data-audio-control="music" /></label>
+          </div>
+        </div>
+      </div>
+
+      <div id="game-over" class="overlay hidden">
+        <div class="menu-inner">
+          <div class="logo small">TERMINATED</div>
+          <div class="tag" id="go-stats">Reached Room 1</div>
+          <button id="btn-retry" class="primary">RETRY</button>
+          <button id="btn-menu" class="secondary">MAIN MENU</button>
+        </div>
+      </div>
+
+      <div id="victory" class="overlay hidden">
+        <div class="menu-inner">
+          <div class="logo small">ESCAPED</div>
+          <div class="tag">The Nihil Project did not find you.</div>
+          <button id="btn-victory-menu" class="primary">MAIN MENU</button>
+        </div>
+      </div>
+
+      <div id="fragment-draft" class="overlay hidden">
+        <div class="draft-inner">
+          <div class="draft-title-meta"><span class="draft-title-count">1</span> DRAW REMAINING</div>
+          <div class="draft-title">CHOOSE YOUR CARDS</div>
+          <div class="draft-sub">Hover a card, click to select</div>
+          <div id="draft-cards" class="draft-cards"></div>
+        </div>
+      </div>
+
+      <div id="toast" class="toast hidden"></div>
+      <div id="drop-tooltip" class="drop-tooltip hidden" aria-hidden="true">
+        <div id="drop-tooltip-name" class="drop-tooltip-name"></div>
+        <div id="drop-tooltip-meta" class="drop-tooltip-meta"></div>
+        <div id="drop-tooltip-hint" class="drop-tooltip-hint"></div>
+      </div>
+      <div id="debug-panel" class="debug-panel hidden">
+        <div class="debug-title">SANDBOX CONTROLS</div>
+        <div><kbd>1</kbd> drone</div>
+        <div><kbd>2</kbd> enforcer</div>
+        <div><kbd>3</kbd> zealot</div>
+        <div><kbd>4</kbd> mini-boss</div>
+        <div><kbd>5</kbd> final boss</div>
+        <div><kbd>6</kbd> minmon</div>
+        <div><kbd>7</kbd> zilua</div>
+        <div><kbd>G</kbd> god mode + invisible</div>
+        <div><kbd>R</kbd> clear all enemies</div>
+        <div><kbd>H</kbd> full heal</div>
+        <label class="sandbox-opt">
+          <input type="checkbox" id="sandbox-infinite-ammo" />
+          Infinite ammo
+        </label>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

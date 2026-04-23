@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <title>Nihil Project - Level A Test</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: #0a0f1b;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      #test-canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      .hud {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        width: min(430px, calc(100vw - 24px));
+        background: rgba(12, 19, 34, 0.86);
+        border: 1px solid rgba(119, 170, 255, 0.38);
+        border-radius: 6px;
+        padding: 10px 12px;
+        line-height: 1.35;
+        font-size: 12px;
+        z-index: 10;
+      }
+      .hud h1 {
+        margin: 0 0 6px;
+        font-size: 13px;
+        letter-spacing: 0.04em;
+        color: #98c7ff;
+      }
+      .label {
+        color: #85f4d5;
+      }
+      pre {
+        margin: 8px 0 0;
+        white-space: pre-wrap;
+      }
+      .help {
+        margin-top: 8px;
+        color: #f3d7a3;
+      }
+      .actions {
+        margin-top: 8px;
+      }
+      .actions a {
+        color: #8fc3ff;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="test-canvas"></canvas>
+    <div class="hud">
+      <h1>LEVEL GLB TEST</h1>
+      <div><span class="label">Controls:</span> WASD / Arrow Keys move cube player</div>
+      <div><span class="label">Goal:</span> Spawn at Door_A, reach Door_B</div>
+      <div><span class="label">Variant:</span> Set <code>?variant=A|B|C|boss</code> in URL</div>
+      <div id="status">Loading level variant GLB...</div>
+      <pre id="metrics">Collecting metrics...</pre>
+      <div id="help" class="help">Marker contract: required Door_A + Door_B, optional Spawn.</div>
+      <div class="actions"><a href="/">Back to main game</a></div>
+    </div>
+    <script type="module" src="/src/testLevelRunner.js"></script>
+  </body>
+</html>
